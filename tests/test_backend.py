@@ -13,9 +13,11 @@ os.environ["DB_PATH"] = str(Path(__file__).resolve().parent / "_tmp_data" / "tes
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from app.deployer import pick_random_ssh_port  # noqa: E402
 from app.haproxy_mgr import patch_haproxy_server_line  # noqa: E402
 from app.hardware_tuner import HardwareSpec, compute_tuned_profile  # noqa: E402
 from app.main import app  # noqa: E402
+from app.models import SSHKeyCreate  # noqa: E402
 from app.security import SlidingWindowRateLimiter, assert_ru_opsec  # noqa: E402
 from app.vless_mgr import VLESS_PARAM_CATALOG, VLESS_PRESETS  # noqa: E402
 
@@ -86,6 +88,47 @@ class MeshPulseBackendTests(unittest.TestCase):
         r = self.client.get("/api/vless/catalog", headers=headers)
         self.assertEqual(r.status_code, 200)
         self.assertIn("presets", r.json())
+
+    def test_ssh_key_validation_and_random_port(self) -> None:
+        valid = SSHKeyCreate(
+            name="laptop-main",
+            public_key="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdlBdATJTP3h83uv/NqB2Cc5JwunQRaNwQXfVDL2R4C user@host",
+        )
+        self.assertEqual(valid.name, "laptop-main")
+
+        for bad_key in (
+            "invalid-key AAAABBBB",
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI\ninjected",
+            "ssh-ed25519",
+        ):
+            with self.assertRaises(Exception):
+                SSHKeyCreate(name="bad", public_key=bad_key)
+
+        for _ in range(20):
+            p = pick_random_ssh_port()
+            self.assertGreaterEqual(p, 20000)
+            self.assertLessEqual(p, 54999)
+
+    def test_ssh_keys_crud_api(self) -> None:
+        headers = {"X-Token-User-Name": "admin"}
+        with TestClient(app) as client:
+            csrf = client.get("/api/csrf", headers=headers).json()["csrf_token"]
+            mut_headers = {**headers, "X-CSRF-Token": csrf}
+
+            r_add = client.post("/api/ssh-keys", headers=mut_headers, json={
+                "name": "test-laptop",
+                "public_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdlBdATJTP3h83uv/NqB2Cc5JwunQRaNwQXfVDL2R4C test",
+            })
+            self.assertEqual(r_add.status_code, 200)
+            key_id = r_add.json()["key"]["id"]
+
+            r_list = client.get("/api/ssh-keys", headers=headers)
+            self.assertEqual(r_list.status_code, 200)
+            self.assertTrue(any(k["id"] == key_id for k in r_list.json()["keys"]))
+
+            r_del = client.delete(f"/api/ssh-keys/{key_id}", headers=mut_headers)
+            self.assertEqual(r_del.status_code, 200)
+            self.assertTrue(r_del.json()["ok"])
 
 
 if __name__ == "__main__":

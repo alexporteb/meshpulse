@@ -10,8 +10,11 @@ import {
   Loader2,
   CheckCircle2,
   AlertTriangle,
+  KeyRound,
+  Plus,
+  Trash2,
 } from 'lucide-react';
-import { api, NodeRole, NodeTelemetry, subscribeJobLogs } from '../api';
+import { api, NodeRole, NodeTelemetry, SSHKeyItem, subscribeJobLogs } from '../api';
 
 interface DeployWizardProps {
   nodes: NodeTelemetry[];
@@ -78,6 +81,13 @@ export function DeployWizard({ nodes, onRefresh }: DeployWizardProps) {
   const [newEgressIp, setNewEgressIp] = useState('');
   const [newDomain, setNewDomain] = useState('');
 
+  // SSH Keys Manager state
+  const [sshKeys, setSshKeys] = useState<SSHKeyItem[]>([]);
+  const [newKeyName, setNewKeyName] = useState('');
+  const [newKeyPub, setNewKeyPub] = useState('');
+  const [keyBusy, setKeyBusy] = useState(false);
+  const [keyError, setKeyError] = useState<string | null>(null);
+
   // Live terminal log state
   const [jobId, setJobId] = useState<string | null>(null);
   const [jobStatus, setJobStatus] = useState<'idle' | 'running' | 'ok' | 'error'>('idle');
@@ -85,6 +95,42 @@ export function DeployWizard({ nodes, onRefresh }: DeployWizardProps) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const logEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    api.sshKeys()
+      .then((res) => setSshKeys(res.keys || []))
+      .catch(() => {});
+  }, []);
+
+  async function handleAddSshKey(e: React.FormEvent) {
+    e.preventDefault();
+    setKeyError(null);
+    if (!newKeyName.trim() || !newKeyPub.trim()) {
+      setKeyError('Enter both a key label and an SSH public key.');
+      return;
+    }
+    setKeyBusy(true);
+    try {
+      const res = await api.createSshKey(newKeyName.trim(), newKeyPub.trim());
+      setSshKeys((prev) => [res.key, ...prev]);
+      setNewKeyName('');
+      setNewKeyPub('');
+    } catch (err) {
+      setKeyError(err instanceof Error ? err.message : 'Failed to save SSH key.');
+    } finally {
+      setKeyBusy(false);
+    }
+  }
+
+  async function handleDeleteSshKey(id: string) {
+    setKeyError(null);
+    try {
+      await api.deleteSshKey(id);
+      setSshKeys((prev) => prev.filter((k) => k.id !== id));
+    } catch (err) {
+      setKeyError(err instanceof Error ? err.message : 'Failed to delete SSH key.');
+    }
+  }
 
   useEffect(() => {
     if (!oldNodeId && nodes.length > 0) {
@@ -302,17 +348,20 @@ export function DeployWizard({ nodes, onRefresh }: DeployWizardProps) {
                   </div>
                   <div>
                     <label className="mb-1 block text-xs text-slate-300">
-                      Root Password <span className="text-slate-500">(optional)</span>
+                      Root Password <span className="text-slate-500">(auto-hardens SSH)</span>
                     </label>
                     <input
                       type="password"
                       value={rootPassword}
                       onChange={(e) => setRootPassword(e.target.value)}
-                      placeholder="Or use SSH key"
+                      placeholder="Paste root password"
                       className="w-full rounded-xl border border-white/10 bg-[#070A12] px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-cyan-500/60 focus:outline-none"
                     />
                   </div>
                 </div>
+                <p className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 px-3 py-2 text-[11px] leading-relaxed text-emerald-300/90">
+                  Password-only onboarding: MeshPulse installs its runner key + all saved SSH keys below, picks a random high SSH port (20000–54999), disables password login, closes port 22, and enables fail2ban.
+                </p>
               </div>
 
               {error && (
@@ -436,6 +485,76 @@ export function DeployWizard({ nodes, onRefresh }: DeployWizardProps) {
                 Start Node Replacement
               </button>
             </form>
+          )}
+        </div>
+
+        {/* Saved SSH Public Keys */}
+        <div className="glass-card rounded-2xl p-5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <KeyRound className="h-4 w-4 text-cyan-400" />
+              <h2 className="text-sm font-semibold text-white">SSH Public Keys</h2>
+            </div>
+            <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] font-medium text-slate-300">
+              {sshKeys.length} saved
+            </span>
+          </div>
+          <p className="mt-1 text-[11px] text-slate-400">
+            Automatically added to <code className="text-slate-300">/root/.ssh/authorized_keys</code> during password-based deploy/replace.
+          </p>
+
+          <form onSubmit={handleAddSshKey} className="mt-3 space-y-2.5">
+            <div className="grid gap-2 sm:grid-cols-[160px_1fr_auto]">
+              <input
+                value={newKeyName}
+                onChange={(e) => setNewKeyName(e.target.value)}
+                placeholder="Label (e.g. laptop)"
+                className="rounded-xl border border-white/10 bg-[#070A12] px-3 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-cyan-500/60 focus:outline-none"
+              />
+              <input
+                value={newKeyPub}
+                onChange={(e) => setNewKeyPub(e.target.value)}
+                placeholder="ssh-ed25519 AAAAC3NzaC1l..."
+                className="rounded-xl border border-white/10 bg-[#070A12] px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-cyan-500/60 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={keyBusy}
+                className="flex items-center justify-center gap-1.5 rounded-xl border border-cyan-500/40 bg-cyan-500/15 px-3.5 py-2 text-xs font-medium text-cyan-300 transition hover:bg-cyan-500/25 disabled:opacity-50"
+              >
+                {keyBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+                Add
+              </button>
+            </div>
+            {keyError && (
+              <div className="text-[11px] text-rose-400">{keyError}</div>
+            )}
+          </form>
+
+          {sshKeys.length > 0 && (
+            <div className="mt-3 space-y-2">
+              {sshKeys.map((k) => (
+                <div
+                  key={k.id}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#070A12]/80 px-3 py-2"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-slate-200">{k.name}</div>
+                    <div className="truncate font-mono text-[10px] text-slate-500">
+                      {k.public_key}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteSshKey(k.id)}
+                    className="shrink-0 rounded-lg border border-white/10 p-1.5 text-slate-400 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-300"
+                    title="Delete key"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
           )}
         </div>
       </div>

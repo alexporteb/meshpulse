@@ -49,6 +49,13 @@ CREATE TABLE IF NOT EXISTS config_backups (
     summary TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS ssh_keys (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    public_key TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 """
 
 
@@ -253,3 +260,29 @@ async def list_backups(limit: int = 50) -> list[dict[str, Any]]:
             (max(1, min(200, limit)),),
         )
         return [dict(r) for r in await cur.fetchall()]
+
+
+async def list_ssh_keys() -> list[dict[str, Any]]:
+    async with aiosqlite.connect(settings.DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        cur = await db.execute("SELECT id, name, public_key, created_at FROM ssh_keys ORDER BY created_at DESC")
+        return [dict(r) for r in await cur.fetchall()]
+
+
+async def create_ssh_key(name: str, public_key: str) -> dict[str, Any]:
+    key_id = f"key-{secrets.token_hex(5)}"
+    created_at = _utcnow()
+    async with aiosqlite.connect(settings.DB_PATH) as db:
+        await db.execute(
+            "INSERT INTO ssh_keys (id, name, public_key, created_at) VALUES (?, ?, ?, ?)",
+            (key_id, name, public_key, created_at),
+        )
+        await db.commit()
+    return {"id": key_id, "name": name, "public_key": public_key, "created_at": created_at}
+
+
+async def delete_ssh_key(key_id: str) -> bool:
+    async with aiosqlite.connect(settings.DB_PATH) as db:
+        cur = await db.execute("DELETE FROM ssh_keys WHERE id = ?", (key_id,))
+        await db.commit()
+        return cur.rowcount > 0

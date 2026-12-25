@@ -146,6 +146,13 @@ export interface BackupItem {
   summary: string;
 }
 
+export interface SSHKeyItem {
+  id: string;
+  name: string;
+  public_key: string;
+  created_at: string;
+}
+
 export interface AuditResponse {
   items: AuditItem[];
   backups: BackupItem[];
@@ -344,6 +351,16 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   audit: () => apiRequest<AuditResponse>('./api/audit'),
+  sshKeys: () => apiRequest<{ keys: SSHKeyItem[] }>('./api/ssh-keys'),
+  createSshKey: (name: string, public_key: string) =>
+    apiRequest<{ key: SSHKeyItem }>('./api/ssh-keys', {
+      method: 'POST',
+      body: JSON.stringify({ name, public_key }),
+    }),
+  deleteSshKey: (id: string) =>
+    apiRequest<{ ok: boolean }>(`./api/ssh-keys/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
   vlessCatalog: () => apiRequest<VlessCatalogResponse>('./api/vless/catalog'),
   vlessHosts: () => apiRequest<VlessHostsResponse>('./api/vless/hosts'),
   vlessBulkPatch: (payload: {

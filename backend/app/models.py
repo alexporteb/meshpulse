@@ -157,3 +157,39 @@ class ReplaceRequest(BaseModel):
         if not _DOMAIN_RE.match(clean):
             raise ValueError("Invalid domain name")
         return clean
+
+
+_SSH_KEY_PREFIXES = (
+    "ssh-ed25519 ",
+    "ssh-rsa ",
+    "ecdsa-sha2-nistp256 ",
+    "ecdsa-sha2-nistp384 ",
+    "ecdsa-sha2-nistp521 ",
+    "sk-ssh-ed25519@openssh.com ",
+)
+
+
+class SSHKeyCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=48)
+    public_key: str = Field(..., min_length=20, max_length=4096)
+
+    @field_validator("name")
+    @classmethod
+    def check_name(cls, v: str) -> str:
+        clean = v.strip()
+        if not _NAME_RE.match(clean):
+            raise ValueError("Invalid SSH key name")
+        return clean
+
+    @field_validator("public_key")
+    @classmethod
+    def check_public_key(cls, v: str) -> str:
+        if "\n" in v or "\r" in v:
+            raise ValueError("SSH public key must be a single line")
+        clean = v.strip()
+        if not clean.startswith(_SSH_KEY_PREFIXES):
+            raise ValueError("Unsupported SSH public key type")
+        parts = clean.split()
+        if len(parts) < 2:
+            raise ValueError("Malformed SSH public key")
+        return clean

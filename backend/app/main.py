@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app import db, remnawave_client
 from app.config import settings
-from app.routes import audit, deploy, nodes, preflight, topology, vless
+from app.routes import audit, deploy, nodes, preflight, ssh_keys, topology, vless
 from app.security import SecurityHeadersMiddleware, csrf_store
 
 
@@ -29,6 +29,7 @@ app.include_router(preflight.router)
 app.include_router(deploy.router)
 app.include_router(vless.router)
 app.include_router(audit.router)
+app.include_router(ssh_keys.router)
 
 
 @app.get("/api/health")
